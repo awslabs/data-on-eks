@@ -22,7 +22,14 @@
 # ============================================================
 # Stage 1 — Build spark-sql-perf for Spark 4.1 / Scala 2.13
 # ============================================================
+# Replace the base JDK because Spark images can lag Temurin security releases.
+FROM eclipse-temurin:17.0.21.1_2-jdk-jammy@sha256:8fa8154a51eb54bcc7d2579576ed1003beeb81e1efd6b9b2e2bee92d3e42ece3 AS temurin_jdk
+
 FROM sbtscala/scala-sbt:eclipse-temurin-17.0.15_6_1.11.7_2.13.17 AS spark_sql_perf_builder
+RUN rm -rf /opt/java/openjdk
+COPY --from=temurin_jdk /opt/java/openjdk/ /opt/java/openjdk/
+RUN grep -Fq 'JAVA_RUNTIME_VERSION="17.0.21.1+2"' /opt/java/openjdk/release && \
+    /opt/java/openjdk/bin/java -version
 
 ARG SCALA_VERSION=2.13.17
 ARG SPARK_VERSION=4.1.3
@@ -81,6 +88,10 @@ RUN sbt -Dsbt.override.build.repos=true -batch clean package
 # Stage 2 — Build the TPC-DS benchmark application
 # ============================================================
 FROM sbtscala/scala-sbt:eclipse-temurin-17.0.15_6_1.11.7_2.13.17 AS benchmark_builder
+RUN rm -rf /opt/java/openjdk
+COPY --from=temurin_jdk /opt/java/openjdk/ /opt/java/openjdk/
+RUN grep -Fq 'JAVA_RUNTIME_VERSION="17.0.21.1+2"' /opt/java/openjdk/release && \
+    /opt/java/openjdk/bin/java -version
 
 ARG SCALA_VERSION=2.13.17
 ARG SPARK_VERSION=4.1.3
@@ -179,11 +190,16 @@ ARG SPARK_UID=185
 ARG SPARK_GID=185
 
 ENV SPARK_HOME=/opt/spark
-ENV PATH=${SPARK_HOME}/bin:${SPARK_HOME}/sbin:${PATH}
 ENV JAVA_HOME=/opt/java/openjdk
+ENV PATH=${JAVA_HOME}/bin:${SPARK_HOME}/bin:${SPARK_HOME}/sbin:${PATH}
 
 USER root
 WORKDIR ${SPARK_HOME}
+
+RUN rm -rf "${JAVA_HOME}"
+COPY --from=temurin_jdk /opt/java/openjdk/ "${JAVA_HOME}/"
+RUN grep -Fq 'JAVA_RUNTIME_VERSION="17.0.21.1+2"' "${JAVA_HOME}/release" && \
+    "${JAVA_HOME}/bin/java" -version
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates wget && \
