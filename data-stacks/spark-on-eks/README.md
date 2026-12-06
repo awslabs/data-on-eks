@@ -256,17 +256,17 @@ nodeClassRef:
 After deployment, explore these example scenarios:
 
 ### 1. **Performance Examples**
-- [Gluten-Velox Acceleration](../../website/docs/datastacks/spark-on-eks/_gluten-velox.md)
-- [ARM Graviton Processing](../../website/docs/datastacks/spark-on-eks/_spark-graviton.md)
-- [DataFusion Comet Engine](../../website/docs/datastacks/spark-on-eks/_spark_datafusion-comet.md)
+- [Gluten-Velox Acceleration](../../website/docs/benchmarks/spark-gluten-velox-benchmark.md)
+- [ARM Graviton NVMe Storage](../../website/docs/datastacks/processing/spark-on-eks/nvme-storage-graviton.md)
+- [DataFusion Comet Engine](../../website/docs/benchmarks/spark-datafusion-comet-benchmark.md)
 
 ### 2. **Storage Examples**
-- [EBS Persistent Volumes](../../website/docs/datastacks/spark-on-eks/_spark-ebs-pvc.md)
-- [Node Local Storage](../../website/docs/datastacks/spark-on-eks/_spark-ebs-nodestorage.md)
-- [NVMe SSD Performance](../../website/docs/datastacks/spark-on-eks/_spark-nvme-ssd.md)
+- [EBS Persistent Volumes](../../website/docs/datastacks/processing/spark-on-eks/ebs-pvc-storage.md)
+- [Node Local Storage](../../website/docs/datastacks/processing/spark-on-eks/ebs-node-storage.md)
+- [NVMe SSD Performance](../../website/docs/datastacks/processing/spark-on-eks/nvme-storage.md)
 
 ### 3. **Advanced Features**
-- [Celeborn Remote Shuffle](../../website/docs/datastacks/spark-on-eks/_spark-celeborn.md)
+- [Celeborn Remote Shuffle](../../website/docs/benchmarks/spark-celeborn-benchmark.md)
 
 ### Running Examples
 ```bash

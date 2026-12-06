@@ -45,7 +45,7 @@ Performance benchmark comparing Native Apache Spark with Gluten+Velox accelerati
 ## 📖 Complete Documentation
 
 For detailed architecture, configuration, and analysis, see:
-**[Apache Spark with Gluten+Velox Benchmark Guide](../../../../../../website/docs/benchmarks/spark-operator-benchmark/spark-gluten-velox-benchmark.md)**
+**[Apache Spark with Gluten+Velox Benchmark Guide](../../../../website/docs/benchmarks/spark-gluten-velox-benchmark.md)**
 
 ## 🔧 Requirements
 
