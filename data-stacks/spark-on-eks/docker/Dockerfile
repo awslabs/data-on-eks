@@ -11,6 +11,9 @@
 #   docker buildx build --platform linux/amd64,linux/arm64 -t public.ecr.aws/<repoAlias>/spark:3.5.3-scala2.12-java17-python3-ubuntu --push .
 #--------------------------------------------------------------------------------------------
 
+# Replace the base JDK because Spark images can lag Temurin security releases.
+FROM eclipse-temurin:17.0.21.1_2-jdk-jammy@sha256:8fa8154a51eb54bcc7d2579576ed1003beeb81e1efd6b9b2e2bee92d3e42ece3 AS temurin_jdk
+
 # Use the official Spark base image with Java 17 and Python 3
 FROM apache/spark:3.5.3-scala2.12-java17-python3-ubuntu
 
@@ -20,10 +23,17 @@ ARG AWS_SDK_VERSION=2.29.0
 ARG SPARK_UID=185
 
 # Set environment variables
+ENV JAVA_HOME=/opt/java/openjdk
 ENV SPARK_HOME=/opt/spark
+ENV PATH=${JAVA_HOME}/bin:${PATH}
 
 # Set up as root to install dependencies and tools
 USER root
+
+RUN rm -rf "${JAVA_HOME}"
+COPY --from=temurin_jdk /opt/java/openjdk/ "${JAVA_HOME}/"
+RUN grep -Fq 'JAVA_RUNTIME_VERSION="17.0.21.1+2"' "${JAVA_HOME}/release" && \
+    "${JAVA_HOME}/bin/java" -version
 
 # Remove any old Hadoop libraries
 RUN rm -f ${SPARK_HOME}/jars/hadoop-client-* && \
