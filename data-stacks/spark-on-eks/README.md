@@ -296,7 +296,7 @@ terraform destroy -auto-approve
 - [Data on EKS Website](https://awslabs.github.io/data-on-eks/)
 - [Apache Spark on Kubernetes](https://spark.apache.org/docs/latest/running-on-kubernetes.html)
 - [Karpenter Documentation](https://karpenter.sh/)
-- [EKS Best Practices](https://aws-ia.github.io/aws-eks-best-practices/)
+- [EKS Best Practices](https://docs.aws.amazon.com/eks/latest/best-practices/introduction.html)
 
 ## 🆘 Support
 
