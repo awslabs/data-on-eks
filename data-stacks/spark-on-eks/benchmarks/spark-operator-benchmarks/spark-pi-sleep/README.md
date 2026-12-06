@@ -11,7 +11,7 @@ You can build your Docker image by following steps below.
 
 ### Compile
 
-From the [spark-pi-sleep](./spark-pi-sleep/) directory:
+From the `spark-pi-sleep/` directory:
 
 ```bash
 ./gradlew build
