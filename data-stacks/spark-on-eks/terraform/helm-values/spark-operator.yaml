@@ -10,15 +10,18 @@ controller:
       enabled: true
     - name: DefaultTimeToLive
       enabled: false
-  # At 84 running apps the operator sent 128 req/s. Sized for about 1,000 running apps.
+  # At about 390 running apps the operator sent 482 req/s. Sized for about 2,000 running apps.
   workers: 100
-  kubeAPIQPS: 2000
-  kubeAPIBurst: 4000
-  # Every Spark pod event takes one token. At 746 nodes this was 118/s, so 100 QPS made the
-  # delay before each reconcile grow by about 0.18 s every second.
+  kubeAPIQPS: 5000
+  kubeAPIBurst: 10000
+  # Every Spark pod event takes one token. If bucketQPS is below the event rate, the delay
+  # before each reconcile grows without limit. At about 390 running apps the rate was 272/s.
   workqueueRateLimiter:
-    bucketQPS: 1000
-    bucketSize: 10000
+    bucketQPS: 3000
+    bucketSize: 30000
+  # The timer starts at the submit attempt. At about 950 running apps the operator saw new
+  # driver pods more than 10 s (the default) after submit, and failed every new app.
+  driverPodCreationGracePeriod: 120s
 %{ if enable_ipv6 ~}
   env:
     - name: _JAVA_OPTIONS

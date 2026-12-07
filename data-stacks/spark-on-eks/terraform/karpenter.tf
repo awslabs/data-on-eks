@@ -60,13 +60,14 @@ resource "helm_release" "karpenter" {
       NodeGroupType: 'core'
     replicas: 2
     controller:
+      # No CPU limit: at 5,000 nodes Karpenter used 15.7 of a 16-CPU limit, and a core node
+      # has only 31.85 CPUs. Peak memory was 26.6 GB.
       resources:
         requests:
-          cpu: "8"
-          memory: 32Gi
+          cpu: "16"
+          memory: 64Gi
         limits:
-          cpu: "8"
-          memory: 32Gi
+          memory: 64Gi
     # Required: never put two Karpenter replicas on the same node.
     # Also keep Karpenter off nodes that Karpenter manages (same as the chart default).
     affinity:

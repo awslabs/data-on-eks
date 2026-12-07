@@ -17,11 +17,12 @@ resource "aws_eks_addon" "metrics_server" {
   addon_name   = "metrics-server"
 
   # The 400Mi default is OOMKilled at 1,000 nodes (EKS-SCALE-TEST.md section 6.3).
+  # At 5,000 nodes it used 3.1 GB.
   configuration_values = jsonencode({
     nodeSelector = { NodeGroupType = "core" }
     resources = {
       requests = { cpu = "100m", memory = "200Mi" }
-      limits   = { memory = "4Gi" }
+      limits   = { memory = "12Gi" }
     }
   })
 }

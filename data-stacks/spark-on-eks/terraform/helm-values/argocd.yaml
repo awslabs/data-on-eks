@@ -34,6 +34,14 @@ notifications:
 controller:
   nodeSelector:
     NodeGroupType: core
+  # BestEffort pods lose CPU first and are evicted first. At 5,000 nodes the controller
+  # used 2.5 cores and 1.5 GB.
+  resources:
+    requests:
+      cpu: "4"
+      memory: 4Gi
+    limits:
+      memory: 8Gi
 
 redis:
   image:

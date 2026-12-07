@@ -90,6 +90,14 @@ that EC2 enforces. Ask the account owner or AWS Support for the real limit. To s
 use, read the CloudWatch metric `AWS/Usage` `ResourceCount` (`Resource=vCPU`,
 `Class=Standard/OnDemand`).
 
+EC2 also limits the API request rate for each account and Region. Each API action has a token
+bucket with a maximum size and a refill rate. When many nodes start at the same time, the VPC CNI
+on each node calls `DescribeNetworkInterfaces` and `DescribeSubnets`. At 5,000 nodes, these calls
+got `RequestLimitExceeded`, and the nodes became Ready slowly (section 6.4). To increase these
+limits, open an AWS Support case. Service Quotas shows the current values ("... request bucket
+refill rate" and "... request bucket maximum capacity"). See
+[Request throttling for the Amazon EC2 API](https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-throttling.html).
+
 ## 3. Run the test
 
 ### 3.1 Scale up the static NodePool
@@ -179,7 +187,7 @@ uv run locust --headless -u 15 -r 0.05 --jobs-per-min 5 --job-limit-per-user 200
 | `--zone-id` | Zone ID of the static nodes. Use the zone ID, not the zone name: zone names map to different zones in each AWS account |
 | `--results-bucket` | Required. The bucket from section 2.1 |
 | `--tpcds-bucket`, `--tpcds-data-path` | Data bucket and path under each prefix. The defaults match section 2.3 |
-| `--spark-namespaces` | Comma-separated namespaces. The default is `spark-team-a` |
+| `--spark-namespaces` | Comma-separated namespaces. The default is `spark-team-a`. Above about 400 concurrent applications, use more than one namespace (section 6.4) |
 | `--no-spark-cleanup` | Keeps the applications after Locust stops, so they can complete. Without it, Locust deletes all applications when it stops, also the running ones |
 
 To stop the run, press Ctrl+C. Applications that Locust already created continue to run.
@@ -237,6 +245,10 @@ pods that `default-scheduler` places. Use `pod_bind_s` for the scheduling throug
 | `unschedulable` | Not present, or small for a short time | Increases: no free pod slots, or a scheduling problem |
 | `static_nodes_ready` | The `replicas` value | Lower: NodeClaims are not Ready or did not launch. Look at the Karpenter log |
 | `static_vcpu_ready` | Constant during the run | Use it to calculate the rate (section 3.2) |
+
+At 5,000 nodes, a LIST of all Node objects takes about 60 s and adds load to the API server. To
+count Ready static nodes, LIST the NodeClaims with `resourceVersion=0` (from the watch cache).
+This takes about 2 s. The monitor uses the NodeClaims.
 
 ### 4.3 Load generator health
 
@@ -306,6 +318,12 @@ To query all static nodes, include both jobs, for example
 | Head series | 22.8 million (peak) | about 5 million |
 | Memory | 58.7 GB (peak) | about 16 GB |
 | CPU | 4.65 cores (peak) | about 6 to 8 cores |
+
+Measured at 5,000 nodes (with these rules): 8.2 million head series, 40.7 GB of memory and about
+6 to 7 cores at about 950 running applications. Most of this came from the nodes, not from the
+applications: before Locust started, Prometheus already had 8.2 million series and 39.5 GB. So
+the 10,000-node estimate above is too low. Expect about 16 million series and about 80 GB, which
+is near the 96 GiB limit. Measure again before the 10,000-node run.
 
 ## 5. Logs and results
 
@@ -415,6 +433,16 @@ the public comet-0.15.0 image. A first pull took 15 s for 1.24 GB (arm64). Locus
 | Load generator | 2,997 applications completed, 3 failed. The 3 drivers ended with exit code 143 because their nodes rebooted (section 3.1). Runtime p50 5.2 min, p90 5.4 min, max 6.9 min. At most 390 concurrent applications and 11,104 running executors. Operator queue depth 3 or less, work queue retries about 265/s (limit 1,000) |
 | Add-on usage (peak) | Prometheus 17.5 GB and 4.4 cores, 4.0 million head series. Spark Operator 3.6 cores and 1.1 GB. Karpenter 8 cores |
 
+Sizing changes after this run, for 5,000 nodes:
+
+- **Karpenter.** It used 7.9 of its 8 CPUs (the limit). The controller now has 16 CPUs and
+  64 GiB.
+- **Spark Operator.** At about 390 running applications, it sent 482 API req/s, and the work
+  queue rate limiter got 272 calls/s. At 5,000 nodes (about 5 times the running applications),
+  these values are above the old limits (QPS 2,000, rate limiter 1,000/s). The operator now has
+  `kubeAPIQPS` 5,000, `kubeAPIBurst` 10,000, `workqueueRateLimiter.bucketQPS` 3,000 and
+  `bucketSize` 30,000.
+
 The control plane had no errors and low latency. The rate-limiter backlog of section 6.2 did not
 occur. These problems were outside the control plane:
 
@@ -439,7 +467,150 @@ occur. These problems were outside the control plane:
   `fieldSelector=involvedObject.name=...`. Each LIST took 6 to 9 s, because the API server reads
   all events to apply a field selector (section 7).
 
-### 6.4 Projection for 10,000 nodes (not tested)
+### 6.4 EKS at 5,000 nodes
+
+#### First attempt
+
+All 5,000 static nodes were r6g.4xlarge. Locust used 2 iterations, `-u 50` (250 apps/min) and
+the default namespace `spark-team-a`. The run was stopped after 8 minutes because of the
+operator problem below.
+
+**Scale-up: EC2 API throttling.** Karpenter launched all 5,000 instances in 23 s, with no launch
+errors. But the nodes took about 30 minutes to become Ready. The VPC CNI daemon (`ipamd`) on each
+new node calls `DescribeNetworkInterfaces` and `DescribeSubnets`. EC2 returned
+`RequestLimitExceeded` for these calls. Until `ipamd` starts, the node stays NotReady with
+"cni plugin not initialized". Up to about 850 `aws-node` pods were in CrashLoopBackOff at the
+same time. The kubelet waits longer before each restart, so the ramp became slower. Karpenter
+also got `RequestLimitExceeded` on `DescribeSubnets` and `CreateTags`. This throttling applies to
+the full account, so other users of the account are also affected. Ask AWS Support to increase
+the limits before the run (section 2.4).
+
+**Control plane.** At about 950 running applications, the API server had 0 responses with code
+429 or 5xx, 0 APF rejections and about 3,100 mutating requests/s. The API server sent about
+22,000 pod watch events/s to all watchers (about 4,650 pod changes/s, about 12 KB each).
+
+**Operator: one pod watch for each namespace.** After 6 minutes, each new application failed with
+"driver pod not found". The driver pods existed and ran. The operator watches pods in each job
+namespace with one watch, and one goroutine decodes each watch stream. All applications were in
+one namespace, so one stream had about 30,000 pods. The operator read that stream too slowly, and
+the API server closed the watch about every 4.5 s (EKS audit log: 114 WATCH requests in 8
+minutes for that namespace, 4 to 6 for each other namespace). The operator opened the watch
+again from the last resourceVersion, so it lost no events, but it received them late. The
+operator marks an application as failed when it does not see the driver pod within
+`--driver-pod-creation-grace-period` after the submit attempt. The default is 10 s. The
+operator was not the limit in other ways: workqueue wait p99 0.57 s, 30 of 100 workers busy, Go
+scheduler latency and GC pauses about 1 ms.
+
+Changes for the next run:
+
+- Spread the applications over 3 namespaces (`--spark-namespaces`), so the operator reads 3
+  watch streams.
+- Set `controller.driverPodCreationGracePeriod: 120s` in the operator Helm values.
+
+At 10,000 nodes, each stream carries more events. A lasting fix is in the operator, for example
+protobuf for pod watches.
+
+**Argo CD.** The Argo CD application controller watches all resources of the cluster, also all
+Spark pods. It could not read the pod watch fast enough, so the API server closed its watch. It
+then did a paged LIST of all pods: 577 LIST pages in 18 minutes. Its CPU was not limited (2.5
+cores in use, idle cores on the node). The limit is probably the single decode goroutine of the
+watch. This load is realistic for clusters that run Argo CD, so the test keeps it. The
+controller now has resource requests, so it keeps its CPU when other pods use the node.
+
+#### Second run, 250 apps/min
+
+All 5,000 static nodes were r6g.4xlarge (15 pod slots each). Locust ran from 19:27 to 20:19 UTC
+with 2 iterations, `-u 50` (250 apps/min), 10,000 applications and 3 namespaces
+(`spark-team-a`, `-b`, `-c`). The operator grace period was 120 s. The nodes again took about 25
+minutes to become Ready, because of the EC2 API throttling. Steady state means 19:39 to 20:08.
+
+| Area | Result |
+| --- | --- |
+| Applications | 10,000 completed, 0 failed. 247 completed/min in steady state (peak 272). Runtime 7.4 min on average. Submit latency 3.8 s average, 7.8 s p99. Start latency (creation to RUNNING) 6.6 s average, 29.7 s p99. About 1,800 running applications |
+| Pods | Creates 128/s, deletes 131/s, bindings 128/s in steady state (peak 137, 141, 130). About 311,000 pods scheduled, 0 unschedulable. Executors: 299,336 succeeded, 407 failed (0.14%) |
+| API requests | 4,900 req/s average, 10,300 req/s peak (1-minute rate). GET 1,360/s, POST 1,390/s, PUT 970/s, PATCH 890/s, LIST 60/s |
+| Mutating requests | 3,400/s average, 8,300/s peak |
+| Writes by resource | events 806 POST/s and 216 PATCH/s, pods/status 624/s, leases 497/s, sparkapplications/status 447/s, serviceaccounts/token 209/s, pods 100 POST/s and 103 DELETE/s |
+| Errors | 0 responses with code 429, 0 with code 5xx. API Priority and Fairness: 0 rejected, at most 1 in queue |
+| Responses with code 4xx | 404 PATCH events 239,000 and 409 POST events 105,000 (event recorders: the event expired, or it already exists). 409 PUT sparkapplications/status 233,000 (the operator wrote with an old resourceVersion and tried again). 404 DELETE endpoints 19,500, 404 GET pods 10,000. These codes do not show a problem, but they use API capacity |
+| API latency (p99, worst 5 minutes) | GET 25 ms, PUT 33 ms, PATCH 75 ms, POST 87 ms, DELETE 90 ms. Cluster-scope LISTs of events took about 60 s (Fluent Bit, 3 LISTs, code 200) |
+| APF seats in use (peak) | system 215 of 326, workload-low 138 of 1,085, workload-high 41 of 434. All seats of `system` were from the flow schema `system-nodes` (kubelets, 2,958 req/s, about 0.6 req/s for each node). Wait time p99 5 ms |
+| In-flight requests (peak) | 301 mutating, 38 read-only |
+| Watches | About 123,000 long-running WATCH requests. Watch events sent: pods 13,449/s, leases 5,964/s, sparkapplications 2,578/s. The API server closed 614 pod watchers because the clients read too slowly |
+| etcd | Request p99: writes 38 ms, LIST 0.98 s. 0 errors. Database size: see below |
+| Scheduler | Active queue 24 pods or less. Pod scheduling p99 40 ms |
+| kube-proxy | Rule sync 0.22 s average, 0.51 s p99, 0.8 syncs/s for each node. Network programming 1.4 s average, 2.9 s p99 |
+| kubelet | Pod start 3.7 s average, 31 s p99 (sampled nodes). PLEG relist 2 ms |
+| CoreDNS | 4,019 req/s peak, p99 37 ms or less |
+| Load generator | The operator waited 6 s or less for new driver pods. The submitter pods received 3,884, 3,806 and 4,055 submissions (within 3%). Average submit time 3.3 s |
+
+The control plane had no errors. These items are important for 10,000 nodes:
+
+- **etcd database size.** `apiserver_storage_size_bytes` increased from 0.06 GB before the first
+  scale-up to 15.8 GB at the end of the second run. One API server showed 20.8 GB. The size did
+  not decrease after the nodes were removed. The cluster has few objects (about 131,000 events,
+  35,000 pods), so the size comes from the write churn. The 8XL tier has a 24 GB limit (16 GB
+  before Nov 2026). At the limit, etcd stops all writes. Monitor the size in each run, and set a
+  stop limit below the tier limit.
+- **APF `system` level.** It used 66% of its seats, and the load increases with the node count.
+  At 10,000 nodes, it needs about 430 seats, which is more than its 326.
+- **Karpenter.** It used 15.4 to 15.7 of its 16 CPUs during the scale-up and during the full run,
+  and 26.6 GB of memory. The CPU limit slowed it down.
+- **metrics-server.** It used 3.1 GB of its 4 GiB limit.
+- **Spark Operator.** It used 17.5 cores in steady state (peak 20). It shares its node with the
+  submitter.
+- **Node bandwidth.** `bw_in_allowance_exceeded` increased on 4,791 of 4,801 nodes, by about 4.2
+  million packets for each node. The S3 reads and the shuffle went above the inbound bandwidth
+  allowance of r6g.4xlarge. This limits the Spark runtime, not the control plane.
+- **Event collector.** For the run, 15% of the rows in ClickHouse are duplicates, from a Fluent
+  Bit re-LIST at about 20:05.
+- **Event burst at 20:00.** For about 2 minutes, the operator created about 4.7 times more
+  executor events (`SparkExecutorRunning`, `SparkExecutorPending`). Mutating requests increased
+  to 6,950/s, and the 4xx responses to 1,597/s. The cause is not known.
+- **kube-state-metrics.** It had about 2.4 million series, mostly from DaemonSet pods (about 6
+  for each node in `kube-system`, and node-exporter).
+- **Uneven API server load.** Four of the six API server instances received all kubelet
+  traffic (flow schema `system-nodes`, about 740 req/s each). The other two received less than
+  1 req/s of it, and about 3,100 long-running watches each, compared with about 29,000. The two
+  instances are in the same subnet. They served mainly controller traffic (SparkApplication
+  status 108 to 139 PUT/s, events, pod creates). At idle, the kubelet requests were small on all
+  six instances. The split started at the first node registration wave of the first scale-up,
+  and it did not change after that, also not when the API server closed pod watches. So the
+  `system` peak of 215 seats was on one instance. With an even split, it would be about 44%. The
+  cause is not known.
+- **etcd size for each instance.** Five instances reported 15.8 GB. One of the two instances
+  without kubelet traffic reported 20.8 GB.
+- **Errors during the scale-up.** Both scale-ups had responses with code 5xx on pods: 68 with
+  code 500 (GET pods) and 73 with code 504 (PATCH pods) in the first, and 202 and 161 in the
+  second. There were also a few on events and nodes. During the run, there were 0.
+- **Event bursts.** At 20:00 and at 20:12, the Spark Operator sent many events at the same time.
+  At 20:00, this added about 4,500 writes/s, and the mutating requests increased to 8,495/s. At
+  20:12, the total was 6,639/s. The work queue, the reconciles and the pod writes of the operator
+  did not change. The probable cause is the event recorder of client-go: it scans its event cache
+  every 6 and every 30 minutes, and it locks the cache during the scan. New events wait, and then
+  they are sent together. Before the 20:12 burst, the event PATCH requests of the operator
+  stopped for about 1 minute. The operator log does not show the scans, so this cause is not
+  verified. The bursts did not slow the applications.
+- **Large LIST responses.** The response size (p99) was about 973 MB for the cluster-scope LIST of
+  events (Fluent Bit, without paging), and about 98 MB for NodeClaims and 97 MB for
+  SparkApplications (monitor scripts and Karpenter). The API server read the events LIST from
+  etcd, and the other two from the watch cache.
+- **Slow deletes.** DELETE of ConfigMaps (p99 0.81 s) and PVCs (p99 0.57 s), and PATCH of events
+  (p99 0.32 s), were the slowest writes. All other writes had p99 below 0.1 s. The slow deletes
+  started when the application cleanup started. The etcd delete latency did not increase at the
+  same time, so etcd was not the cause. The API server metrics do not show the namespace or the
+  client, so the audit log is necessary to find the cause.
+- **ConfigMap watches.** At peak, 44,907 ConfigMap watches were open. This is more than pods
+  (16,854) and nodes (15,240). Before the run, there were about 3 for each node. In the steady
+  state, there were about 9 for each node. Each kubelet watches the ConfigMaps that the pods on
+  its node use. At 10,000 nodes, expect about 90,000.
+- **Healthy.** kube-controller-manager work queues had a depth of 1 or less (wait p99 82 ms or
+  less). Admission (46 webhooks) had p99 5 ms or less. Authentication had p99 1 ms. Lease writes
+  had p99 below 24 ms. The watch cache did not initialize again. Scheduling p99 was 68 ms in the
+  steady state, but 1.1 s during the first node registration wave. During the run, there were 0
+  request terminations and 0 aborts.
+
+### 6.5 Projection for 10,000 nodes (not tested)
 
 These values assume that the load grows linearly with the number of concurrent applications.
 
@@ -470,7 +641,7 @@ iterations, the pod churn goes down by half, and the writes are probably about 7
 value is an estimate.
 
 **Operator.** The operator rate limiter gets about 1 call for each pod event. At 10,000 nodes,
-calculate the pod event rate and keep it below the rate limiter QPS (now 1,000).
+calculate the pod event rate and keep it below the rate limiter QPS (now 3,000).
 
 **S3.** With about 12 GET/s for each running application, and 10,000 running applications:
 
@@ -482,6 +653,22 @@ calculate the pod event rate and keep it below the rate limiter QPS (now 1,000).
 S3 gives 5,500 GET/s for each prefix only after it has partitioned the bucket. A new or lightly
 used bucket throttles at a much lower rate. Ask for pre-partitioning before the
 run, and increase the rate in steps.
+
+**etcd size.** In section 6.4, the database size increased to 15.8 GB in about 3 hours of
+5,000-node runs, and it did not decrease. A 10,000-node run can get near the 24 GB limit.
+
+**APF.** The `system` level needs about 430 of its 326 seats at 10,000 nodes (section 6.4). If
+kubelets again connect to only four of the six API server instances, this limit is reached
+sooner.
+
+**etcd size estimate.** A 10,000-node scale-up and run of the same length gives about 27 GB
+(linear estimate from section 6.4). This is more than the 24 GB limit.
+
+**Event bursts.** At 5,000 nodes, an operator event burst added about 4,500 writes/s. At 10,000
+nodes, a burst can add about 9,000 writes/s. In an earlier test, etcd returned code 429 at about
+10,000 writes/s. To prevent this, the operator must send fewer events for each executor, or AWS
+must confirm the burst write capacity.
+
 
 **Prometheus.** See section 4.5.
 
