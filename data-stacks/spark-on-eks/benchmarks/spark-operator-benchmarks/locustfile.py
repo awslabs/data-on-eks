@@ -1,5 +1,6 @@
 import copy
 import itertools
+import math
 import os
 import re
 
@@ -32,8 +33,9 @@ class Configuration:
         self.tpcds_data_path = parsed.tpcds_data_path.strip("/")
         self.results_bucket = parsed.results_bucket
         self.prefix_count = parsed.prefix_count
-        self.tpcds_iterations = parsed.tpcds_iterations
         self.zone_id = parsed.zone_id
+        self.profiles, app_mix = load_benchmark_config(parsed.config, parsed.app_mix)
+        self.app_mix_sequence = interleave(app_mix)
 
         self.validate()
 
@@ -72,9 +74,6 @@ class Configuration:
 
         if not 1 <= self.prefix_count <= 99:
             raise ValueError("prefix_count must be between 1 and 99")
-
-        if self.tpcds_iterations < 1:
-            raise ValueError("tpcds_iterations must be positive")
 
         if self.zone_id and not re.match(r'^[a-z]+\d-az\d+$', self.zone_id):
             raise ValueError(f"Invalid zone ID format: {self.zone_id}")
@@ -162,11 +161,17 @@ def on_parser_init(parser):
         default=50
     )
     parser.add_argument(
-        "--tpcds-iterations",
-        type=int,
-        help="TPC-DS iterations per application",
-        env_var="LOAD_TEST_TPCDS_ITERATIONS",
-        default=4
+        "--config",
+        help="Benchmark config file with the app profiles",
+        env_var="LOAD_TEST_CONFIG",
+        default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")
+    )
+    parser.add_argument(
+        "--app-mix",
+        help="Share of each profile in config.yaml, for example short:50,medium:30,long:20. "
+             "Default: default_app_mix in the config file",
+        env_var="LOAD_TEST_APP_MIX",
+        default=""
     )
     parser.add_argument(
         "--zone-id",
@@ -215,6 +220,50 @@ def validate_spark_name(name: str) -> bool:
 # user to the same prefix and namespace.
 _submission_counter = itertools.count()
 
+QUERY_NAME = re.compile(r'^q\d+[ab]?-v\d+\.\d+$')
+
+
+def load_benchmark_config(path: str, app_mix: str) -> tuple[dict, dict]:
+    """Returns the profiles and the parsed app mix (profile name -> weight)."""
+    with open(path) as f:
+        config = yaml.safe_load(f)
+    profiles = config["profiles"]
+    for name, p in profiles.items():
+        if set(p) != {"iterations", "queries", "executors"}:
+            raise ValueError(f"Profile {name} must have exactly iterations, queries and executors")
+        if not isinstance(p["iterations"], int) or p["iterations"] < 1:
+            raise ValueError(f"Profile {name}: iterations must be a positive integer")
+        if not isinstance(p["executors"], int) or p["executors"] < 1:
+            raise ValueError(f"Profile {name}: executors must be a positive integer")
+        if not p["queries"] or any(not QUERY_NAME.match(q) for q in p["queries"]):
+            raise ValueError(f"Profile {name}: queries must be a non-empty list like q4-v4.0")
+
+    mix = {}
+    for part in (app_mix or config["default_app_mix"]).split(","):
+        name, _, weight = part.strip().partition(":")
+        if name not in profiles:
+            raise ValueError(f"Unknown profile in app mix: {name}")
+        if name in mix or not weight.isdigit() or int(weight) < 1:
+            raise ValueError(f"App mix entry must be <profile>:<positive integer>, once per profile: {part}")
+        mix[name] = int(weight)
+    return profiles, mix
+
+
+def interleave(mix: dict) -> list:
+    """Smooth weighted round robin: each block of sum(weights) apps has the exact shares,
+    and apps of the same profile are spread out, not grouped."""
+    divisor = math.gcd(*mix.values())
+    weights = {name: w // divisor for name, w in mix.items()}
+    current = dict.fromkeys(weights, 0)
+    sequence = []
+    for _ in range(sum(weights.values())):
+        for name, w in weights.items():
+            current[name] += w
+        pick = max(current, key=current.get)
+        current[pick] -= sum(weights.values())
+        sequence.append(pick)
+    return sequence
+
 
 class TemplateManager:
 
@@ -254,7 +303,10 @@ class TemplateManager:
         # Argument positions are defined by com.k8s.spark.benchmark.BenchmarkSQL.
         spec["arguments"][0] = f"s3a://{variables['tpcds_bucket']}/{prefix}/{variables['tpcds_data_path']}"
         spec["arguments"][1] = f"s3a://{variables['results_bucket']}/{prefix}/tpcds-results/{name}"
-        spec["arguments"][5] = str(variables["iterations"])
+        profile = variables["profile"]
+        spec["arguments"][5] = str(profile["iterations"])
+        spec["arguments"][7] = ",".join(profile["queries"])
+        spec["executor"]["instances"] = profile["executors"]
 
         if variables.get("zone_id"):
             for role in ("driver", "executor"):
@@ -328,6 +380,7 @@ class SparkLoadTest(HttpUser):
             n = next(_submission_counter)
             namespace = self.config.namespaces[n % len(self.config.namespaces)]
             prefix = f"c{(n % self.config.prefix_count) + 1:02d}"
+            profile_name = self.config.app_mix_sequence[n % len(self.config.app_mix_sequence)]
 
             name = generate_spark_name(
                 prefix=self.config.name_prefix,
@@ -341,12 +394,13 @@ class SparkLoadTest(HttpUser):
                 "tpcds_bucket": self.config.tpcds_bucket,
                 "tpcds_data_path": self.config.tpcds_data_path,
                 "results_bucket": self.config.results_bucket,
-                "iterations": self.config.tpcds_iterations,
+                "profile": self.config.profiles[profile_name],
                 "zone_id": self.config.zone_id,
             })
 
-            self.logger.info(f"Submitting Spark application: {name} to namespace: {namespace} prefix: {prefix}")
-            self.k8s_client.create_spark_application(namespace, name, spec["spec"])
+            self.logger.info(f"Submitting Spark application: {name} to namespace: {namespace} prefix: {prefix} profile: {profile_name}")
+            self.k8s_client.create_spark_application(namespace, name, spec["spec"],
+                                                     labels={"scaletest/profile": profile_name})
             self.application_count += 1
 
             # TODO: Rework the stats.

@@ -66,7 +66,7 @@ class KubernetesClient:
         except Exception as e:
             raise RuntimeError(f"Failed to create namespace {namespace}: {str(e)}")
 
-    def create_spark_application(self, namespace: str, name: str, spec: dict) -> dict:
+    def create_spark_application(self, namespace: str, name: str, spec: dict, labels: Optional[dict] = None) -> dict:
         try:
             self.logger.debug(f"Creating SparkApplication: {name} in namespace: {namespace}")
 
@@ -75,7 +75,8 @@ class KubernetesClient:
                 "kind": "SparkApplication",
                 "metadata": {
                     "name": name,
-                    "namespace": namespace
+                    "namespace": namespace,
+                    "labels": labels or {},
                 },
                 "spec": spec
             }

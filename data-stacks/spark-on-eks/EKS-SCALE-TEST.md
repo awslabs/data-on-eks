@@ -48,15 +48,7 @@ DATA=<tpcds-data-bucket>
 
 Locust stops at startup if `--results-bucket` is empty.
 
-### 2.2 Apply the log4j ConfigMap
-
-The application pods mount `spark-log4j2-config`. Apply it in each test namespace:
-
-```bash
-kubectl apply -f spark-log4j2-configmap.yaml
-```
-
-### 2.3 Prepare the TPC-DS data
+### 2.2 Prepare the TPC-DS data
 
 The application reads `s3a://$DATA/cNN/tpcds/sf30/`, with `cNN` from `c01` to `c50`. Locust
 spreads the applications over these prefixes, so that the S3 request load is spread too.
@@ -72,7 +64,7 @@ Before a run with thousands of applications, ask AWS Support to pre-partition th
 the `cNN/` prefixes, and the logs bucket on the results and log prefixes. Section 6.4 gives the
 request rates.
 
-### 2.4 Check the quotas
+### 2.3 Check the quotas
 
 Each static node has a 40 GiB gp3 root volume, and the gp3 storage quota is for each Region.
 
@@ -134,6 +126,9 @@ rate (apps/min)         = 0.8 x application capacity / runtime (min)
 users (-u)              = rate / 5        (with --jobs-per-min 5)
 ```
 
+The runtime depends on the application profile (section 3.4). For a mix of profiles, see
+`benchmarks/spark-operator-benchmarks/README.md`.
+
 The monitor field `static_vcpu_ready` gives the total vCPU of the Ready static nodes.
 
 | Nodes | Instance type | Pod slots | Application capacity | Rate at 80% | Status |
@@ -161,7 +156,8 @@ uv run scripts/load-test-scale-down.py "$START" "$(date -u -d '+75 min' +%Y-%m-%
 ```
 
 The monitor writes one JSON line every 15 seconds. It counts only `tpcds-*` applications in
-`spark-team-a` that were created after `START`. The TTL deletes final applications after 300
+`spark-team-a` to `spark-team-f` that were created after `START`. If you use other namespaces,
+change `NAMESPACES` in both scripts. The TTL deletes final applications after 300
 seconds, so the monitor keeps the final state of each application in memory. Its totals are for
 the full run.
 
@@ -173,8 +169,9 @@ the API server.
 ```bash
 cd benchmarks/spark-operator-benchmarks
 uv run locust --headless -u 15 -r 0.05 --jobs-per-min 5 --job-limit-per-user 200 \
-  --tpcds-iterations 1 --prefix-count 50 --zone-id use1-az6 \
-  --results-bucket "$B" --no-spark-cleanup
+  --app-mix medium:100 --prefix-count 50 --zone-id use1-az6 \
+  --results-bucket "$B" --no-spark-cleanup \
+  --spark-namespaces spark-team-a,spark-team-b,spark-team-c,spark-team-d,spark-team-e,spark-team-f
 ```
 
 | Option | Meaning |
@@ -182,12 +179,12 @@ uv run locust --headless -u 15 -r 0.05 --jobs-per-min 5 --job-limit-per-user 200
 | `-u`, `--jobs-per-min` | Number of users, and rate for each user. Total rate = users x rate. The example gives 75/min |
 | `-r` | Users added each second. `0.05` adds 1 user every 20 seconds, so the rate increases slowly |
 | `--job-limit-per-user` | Applications for each user. Run time for each user = limit / rate. The example gives 40 minutes |
-| `--tpcds-iterations` | Query iterations for each application. More iterations give a longer runtime |
+| `--app-mix` | Share of each application profile, for example `short:50,medium:30,long:20`. The profiles are in `config.yaml`: iterations, queries and executors. The default is `medium:100` (1 iteration, 30 executors, about 5.5 min). See `benchmarks/spark-operator-benchmarks/README.md` for the measured runtimes |
 | `--prefix-count` | Number of `cNN` prefixes to use, from `c01`. Use only prefixes that are complete |
 | `--zone-id` | Zone ID of the static nodes. Use the zone ID, not the zone name: zone names map to different zones in each AWS account |
 | `--results-bucket` | Required. The bucket from section 2.1 |
 | `--tpcds-bucket`, `--tpcds-data-path` | Data bucket and path under each prefix. The defaults match section 2.3 |
-| `--spark-namespaces` | Comma-separated namespaces. The default is `spark-team-a`. Above about 400 concurrent applications, use more than one namespace (section 6.4) |
+| `--spark-namespaces` | Comma-separated namespaces. The default is `spark-team-a`. Above about 400 concurrent applications, use more than one namespace (section 6.4). Each Spark Operator release watches 3 namespaces: `spark-team-a` to `-c` and `spark-team-d` to `-f` |
 | `--no-spark-cleanup` | Keeps the applications after Locust stops, so they can complete. Without it, Locust deletes all applications when it stops, also the running ones |
 
 To stop the run, press Ctrl+C. Applications that Locust already created continue to run.
@@ -569,6 +566,21 @@ The control plane had no errors. These items are important for 10,000 nodes:
   to 6,950/s, and the 4xx responses to 1,597/s. The cause is not known.
 - **kube-state-metrics.** It had about 2.4 million series, mostly from DaemonSet pods (about 6
   for each node in `kube-system`, and node-exporter).
+- **API server balance.** Two of the six API servers received almost no kubelet requests
+  (`system-nodes`) and about 3,000 watches. The other four received about 740 req/s and about
+  29,000 watches each. This was the same in both runs. Thus the node load and the `system` APF
+  seats are on four servers. All nodes are in one zone. The cause is not known.
+
+Changes after this run, for 10,000 nodes:
+
+- **Two Spark Operator releases.** `spark-operator` watches `spark-team-a` to `-c`, and
+  `spark-operator-2` watches `spark-team-d` to `-f`. Each namespace belongs to one release only.
+  Each release has its own leader election lock. Only the first release installs the CRDs. The
+  two controllers run on different nodes (pod anti-affinity), with a CPU request of 20 each.
+- **Submitter.** 4 replicas. It accepts the namespaces of both releases.
+- **Karpenter.** CPU request 16, no CPU limit.
+- **metrics-server.** Memory limit 12 GiB.
+- **Application profiles.** Locust can mix applications with different runtimes (section 3.4).
 - **Uneven API server load.** Four of the six API server instances received all kubelet
   traffic (flow schema `system-nodes`, about 740 req/s each). The other two received less than
   1 req/s of it, and about 3,100 long-running watches each, compared with about 29,000. The two
@@ -618,7 +630,7 @@ These values assume that the load grows linearly with the number of concurrent a
 r8g.8xlarge nodes need about 2,700 apps/min, which is about 1,400 pod creates/s. The 8XL tier
 schedules about 400 pods/s. At 400 pods/s, the maximum rate is about 770 apps/min. To fill
 10,000 nodes at that rate, each application must run at least about 13 minutes. Use more
-iterations (`--tpcds-iterations`), and measure the runtime first. On smaller instance types,
+iterations (a profile in `--app-mix`), and measure the runtime first. On smaller instance types,
 fewer applications fill the same node count.
 
 **API load.** Requests for each concurrent application:

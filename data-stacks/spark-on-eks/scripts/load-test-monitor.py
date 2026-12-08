@@ -61,7 +61,7 @@ def pod_metrics(namespace, selector, port, names):
     return total
 
 
-# The app TTL deletes final apps. This dict keeps the run totals: name -> (state, runtime_min).
+# The app TTL deletes final apps. This dict keeps the run totals: name -> (state, runtime_min, profile).
 final_apps = {}
 submit_lag = {}
 PROM_QUERY = "/api/v1/namespaces/monitoring/services/prometheus-prometheus:9090/proxy/api/v1/query"
@@ -118,17 +118,28 @@ while True:
                 continue
             end = ts(st.get("terminationTime"))
             runtime = (end - created).total_seconds() / 60 if end and state == "COMPLETED" else None
-            final_apps[name] = (state, runtime)
+            profile = a["metadata"].get("labels", {}).get("scaletest/profile", "?")
+            final_apps[name] = (state, runtime, profile)
             if state != "COMPLETED":
                 sample.setdefault("new_failures", []).append(
                     {name: (state, st.get("applicationState", {}).get("errorMessage", "")[:300])})
-        states.update(state for state, _ in final_apps.values())
+        states.update(state for state, _, _ in final_apps.values())
         lags = list(submit_lag.values())
-        runtimes = [r for _, r in final_apps.values() if r is not None]
+        runtimes = [r for _, r, _ in final_apps.values() if r is not None]
         sample["apps"] = dict(states)
         sample["apps_total"] = sum(states.values())
         sample["submit_lag_s_p50_p99_max"] = [pct(lags, 50), pct(lags, 99), max(lags) if lags else None]
         sample["runtime_min_p50_p90_max"] = [pct(runtimes, 50), pct(runtimes, 90), round(max(runtimes), 1) if runtimes else None]
+        by_profile = collections.defaultdict(lambda: {"states": collections.Counter(), "runtimes": []})
+        for state, runtime, profile in final_apps.values():
+            by_profile[profile]["states"][state] += 1
+            if runtime is not None:
+                by_profile[profile]["runtimes"].append(runtime)
+        sample["profiles"] = {
+            name: {"final": dict(v["states"]),
+                   "runtime_min_p50_p90_max": [pct(v["runtimes"], 50), pct(v["runtimes"], 90),
+                                               round(max(v["runtimes"]), 1) if v["runtimes"] else None]}
+            for name, v in sorted(by_profile.items())}
 
         pod_states = collections.Counter()
         pending = []

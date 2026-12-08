@@ -1,0 +1,31 @@
+# Benchmark settings for locustfile.py.
+#
+# Each SparkApplication gets one profile. --app-mix sets the share of each profile, for example
+# "short:50,medium:30,long:20". The order is fixed and interleaved, so every run gets the same
+# sequence. Each app has the label scaletest/profile=<name>.
+
+default_app_mix: medium:100
+
+profiles:
+  # The same apps as the 1,000-node run. Runtime 5.2 min (p50 at 1,000 nodes), 5.9 min on fresh nodes.
+  medium:
+    iterations: 1
+    queries: [q4-v4.0, q24a-v4.0, q24b-v4.0, q67-v4.0]
+    executors: 30
+  # Runtime 10.3 min. Each iteration after the first adds about 2.2 min.
+  long:
+    iterations: 3
+    queries: [q4-v4.0, q24a-v4.0, q24b-v4.0, q67-v4.0]
+    executors: 30
+  # Runtime 2.8 min. The fastest queries of a calibration run. Each app with 30 executors
+  # needs about 2.5 min to start and stop, so a profile with 30 executors cannot be much shorter.
+  short:
+    iterations: 1
+    queries: [q42-v4.0, q52-v4.0, q55-v4.0, q96-v4.0]
+    executors: 30
+  # Runtime 1.9 min: 5 executors start faster. Fewer pods for each app, so more apps, drivers and
+  # Services for each node. At high fill, the submitter (about 29 submissions/s) limits the rate.
+  small:
+    iterations: 1
+    queries: [q42-v4.0, q52-v4.0, q55-v4.0, q96-v4.0]
+    executors: 5

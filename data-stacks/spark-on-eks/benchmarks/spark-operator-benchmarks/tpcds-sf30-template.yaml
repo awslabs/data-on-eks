@@ -7,7 +7,8 @@
 #   Results: s3a://<results-bucket>/cNN/tpcds-results/<app name>/
 #   To get <results-bucket>: terraform -chdir=terraform output -raw s3_bucket_id_spark_history_server
 # This file uses c01. For each SparkApplication, locustfile.py sets cNN, the app name,
-# the results path, and the namespace.
+# the results path, and the namespace. It also sets the iterations (arg[5]), the queries
+# (arg[7]) and the executor count from the profile in config.yaml.
 #
 # Prerequisites in the job namespace:
 #   - ConfigMap spark-log4j2-config (../../spark-log4j2-configmap.yaml)
