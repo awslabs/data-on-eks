@@ -1,5 +1,5 @@
-# Dedicated NodePool for the Spark Operator controller (8 CPU) and the REST submitter
-# (3 x 10 CPU, spark-submitter.tf). The label and taint match the nodeSelector and toleration of both.
+# Dedicated NodePool for the Spark Operator controllers (2 x 20 CPU, one on each node) and the
+# REST submitter (4 x 10 CPU, spark-submitter.tf). The label and taint match the nodeSelector and toleration of both.
 # The taint keeps all other pods off these nodes.
 # Disruption is blocked, so Karpenter does not replace the nodes during a load test.
 apiVersion: karpenter.sh/v1
@@ -36,10 +36,9 @@ spec:
         - key: karpenter.k8s.aws/instance-size
           operator: In
           values: ["12xlarge"]
-  # Two nodes. During the change from in-controller spark-submit, the old 36 CPU controller and
-  # the submitters do not fit on one node. The second node also keeps submit CPU off the controller.
+  # Three nodes: 80 CPU of requests fit on two, and the third gives room for a rollout.
   limits:
-    cpu: "96"
+    cpu: "144"
   disruption:
     consolidationPolicy: WhenEmpty
     consolidateAfter: Never

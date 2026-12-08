@@ -19,7 +19,7 @@ QUIET_S = 180
 FINAL = {"COMPLETED", "FAILED", "SUBMISSION_FAILED"}
 
 # Keep the same as the Locust --spark-namespaces value.
-NAMESPACES = ["spark-team-a", "spark-team-b", "spark-team-c"]
+NAMESPACES = ["spark-team-a", "spark-team-b", "spark-team-c", "spark-team-d", "spark-team-e", "spark-team-f"]
 
 
 def scale_to_zero():

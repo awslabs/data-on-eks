@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from k8s_api import ACCEPT_METADATA, FROM_CACHE, get
 
-NAMESPACES = ["spark-team-a", "spark-team-b", "spark-team-c"]
+NAMESPACES = ["spark-team-a", "spark-team-b", "spark-team-c", "spark-team-d", "spark-team-e", "spark-team-f"]
 APP_PREFIX = "tpcds-"
 INTERVAL = 15
 FINAL = {"COMPLETED", "FAILED", "SUBMISSION_FAILED"}

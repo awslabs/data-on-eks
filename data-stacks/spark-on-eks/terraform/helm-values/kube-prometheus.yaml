@@ -238,14 +238,14 @@ kubelet:
         regex: .+;
       - sourceLabels: [namespace]
         action: drop
-        regex: spark-team-a|spark-team-b|spark-team-c|spark-s3-express
+        regex: spark-team-[a-f]|spark-s3-express
       # Host-network pods see the host side of every pod interface: 2.9M series at 746 nodes.
       - sourceLabels: [__name__, interface]
         action: drop
         regex: container_network_.*;(eni|veth).*
 
 kube-state-metrics:
-  namespacesDenylist: spark-team-a,spark-team-b,spark-team-c,spark-s3-express
+  namespacesDenylist: spark-team-a,spark-team-b,spark-team-c,spark-team-d,spark-team-e,spark-team-f,spark-s3-express
   # About 31,000 pods at 1,000 nodes.
   resources:
     requests:

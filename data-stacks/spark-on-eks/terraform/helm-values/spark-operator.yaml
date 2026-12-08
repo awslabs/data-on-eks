@@ -29,6 +29,15 @@ controller:
     - name: KUBERNETES_DISABLE_HOSTNAME_VERIFICATION
       value: "true"
 %{ endif ~}
+  # The labels match the controllers of all releases, so each one gets its own node.
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: spark-operator
+              app.kubernetes.io/component: controller
   # The dedicated Spark Operator nodes (c6a.12xlarge) are tainted.
   nodeSelector:
     NodeGroupType: spark-operator-benchmark
@@ -38,9 +47,10 @@ controller:
       value: spark-operator
       effect: NoSchedule
   # The spark-submit JVMs run in the submitter (spark-submitter.tf), not here.
+  # At about 1,800 running apps one controller used 17.5 cores (peak 20).
   resources:
     requests:
-      cpu: "8"
+      cpu: "20"
       memory: 16Gi
     limits:
       memory: 16Gi
@@ -58,12 +68,7 @@ webhook:
 spark:
   # -- List of namespaces where to run spark jobs.
   # If empty string is included, all namespaces will be allowed.
-  jobNamespaces:
-    - default
-    - spark-team-a
-    - spark-team-b
-    - spark-team-c
-    - spark-s3-express
+  jobNamespaces: ${jsonencode(job_namespaces)}
   serviceAccount:
     # -- Specifies whether to create a service account for spark applications.
     create: false

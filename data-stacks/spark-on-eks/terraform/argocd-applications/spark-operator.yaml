@@ -1,7 +1,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: spark-operator
+  name: ${name}
   namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -13,6 +13,8 @@ spec:
     chart: spark-operator
     targetRevision: "2.6.0"
     helm:
+      # The CRDs are cluster-scoped. Only one release may install them.
+      skipCrds: ${skip_crds}
       valuesObject:
         ${user_values_yaml}
 

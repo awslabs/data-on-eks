@@ -1,8 +1,8 @@
 # Spark REST submitter for the operator feature gate RestSubmitter. Design: submitter/README.md.
 locals {
-  # The operator sends all job namespaces to the submitter. A namespace that the submitter
-  # does not accept fails without a retry, so both lists come from the operator values.
-  spark_submitter_job_namespaces = toset(local.spark_operator_values.spark.jobNamespaces)
+  # The operators send all their job namespaces to the submitter. A namespace that the submitter
+  # does not accept fails without a retry, so this list comes from all operator releases.
+  spark_submitter_job_namespaces = toset(flatten(values(local.spark_operator_job_namespaces)))
 }
 
 resource "kubectl_manifest" "spark_submitter_namespace" {

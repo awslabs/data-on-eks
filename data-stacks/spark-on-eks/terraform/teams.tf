@@ -30,6 +30,36 @@ locals {
         Team = "spark-team-c"
       })
     }
+    spark-team-d = {
+      name                = "spark-team-d"
+      namespace           = "spark-team-d"
+      service_account     = "spark-team-d"
+      iam_policy_arns     = [aws_iam_policy.spark_jobs.arn, aws_iam_policy.s3tables_policy.arn]
+      additional_policies = {}
+      tags = merge(local.tags, {
+        Team = "spark-team-d"
+      })
+    }
+    spark-team-e = {
+      name                = "spark-team-e"
+      namespace           = "spark-team-e"
+      service_account     = "spark-team-e"
+      iam_policy_arns     = [aws_iam_policy.spark_jobs.arn, aws_iam_policy.s3tables_policy.arn]
+      additional_policies = {}
+      tags = merge(local.tags, {
+        Team = "spark-team-e"
+      })
+    }
+    spark-team-f = {
+      name                = "spark-team-f"
+      namespace           = "spark-team-f"
+      service_account     = "spark-team-f"
+      iam_policy_arns     = [aws_iam_policy.spark_jobs.arn, aws_iam_policy.s3tables_policy.arn]
+      additional_policies = {}
+      tags = merge(local.tags, {
+        Team = "spark-team-f"
+      })
+    }
     spark-s3-express = {
       name                = "spark-s3-express"
       namespace           = "spark-s3-express"
