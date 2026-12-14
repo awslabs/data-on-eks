@@ -1,0 +1,239 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: duckdb-init
+  namespace: spark-team-a
+data:
+  init.sql: |
+    -- Loaded automatically by `/duckdb -init /etc/duckdb/init.sql`.
+    -- Installs the three extensions the lab needs, attaches the
+    -- S3 Tables REST catalog via IRSA, and defaults the search path
+    -- to the lab's namespace so queries can use short names.
+
+    INSTALL aws;
+    INSTALL httpfs;
+    INSTALL iceberg;
+    LOAD aws;
+    LOAD httpfs;
+    LOAD iceberg;
+
+    -- Use the SDK default credential chain. The DuckDB aws extension
+    -- on 1.4.3 does not recognise web_identity as a chain value, and
+    -- the SDK default chain already picks up IRSA
+    -- (AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN) and EKS Pod Identity
+    -- (AWS_CONTAINER_CREDENTIALS_FULL_URI) automatically.
+    CREATE OR REPLACE SECRET aws_creds (
+        TYPE s3,
+        PROVIDER credential_chain
+    );
+
+    ATTACH '__S3TABLE_ARN__' AS s3_tables_catalog (
+        TYPE iceberg,
+        ENDPOINT_TYPE s3_tables
+    );
+
+    USE s3_tables_catalog.__NAMESPACE__;
+  01_count.sql: |
+    -- =====================================================================
+    -- 01 — Catalog smoke test
+    -- =====================================================================
+    -- Proves two things at once:
+    --   1. The S3 Tables catalog attach from init.sql resolved (listing the
+    --      catalog contents only works once the REST client has authenticated
+    --      via the IRSA chain)
+    --   2. The target Iceberg table is reachable and has rows
+    -- =====================================================================
+
+    SHOW ALL TABLES;
+
+    SELECT COUNT(*) AS rows
+    FROM s3_tables_catalog.__NAMESPACE__.__TABLE__;
+  02_aggregation.sql: |
+    -- =====================================================================
+    -- 02 — Vectorised aggregation over Iceberg
+    -- =====================================================================
+    -- A classic GROUP BY with four aggregate functions. On a Parquet-backed
+    -- Iceberg table DuckDB pushes the projection down to the file reader and
+    -- streams columns through its vectorised executor, so this runs in a
+    -- few hundred milliseconds even on a 2 vCPU pod.
+    -- =====================================================================
+
+    SELECT
+        level,
+        COUNT(*)           AS employee_count,
+        AVG(salary)        AS avg_salary,
+        MIN(salary)        AS min_salary,
+        MAX(salary)        AS max_salary,
+        STDDEV_POP(salary) AS stddev_salary
+    FROM s3_tables_catalog.__NAMESPACE__.__TABLE__
+    GROUP BY level
+    ORDER BY level;
+  03_time_travel.sql: |
+    -- =====================================================================
+    -- 03 — Iceberg metadata tables and time travel
+    -- =====================================================================
+    -- DuckDB's iceberg extension exposes snapshot history and per-manifest
+    -- metadata as table functions (iceberg_snapshots, iceberg_metadata),
+    -- and a time-travel read via iceberg_scan(..., snapshot_from_id => ...).
+    -- This file walks the three in order: commit history, manifest-level
+    -- details, then a row-count of the table as it looked at the first
+    -- snapshot — a one-line demonstration of Iceberg time travel that
+    -- stays portable across different seedings of the table.
+    -- =====================================================================
+
+    -- Commit history: one row per snapshot, oldest first
+    SELECT *
+    FROM iceberg_snapshots('s3_tables_catalog.__NAMESPACE__.__TABLE__')
+    ORDER BY timestamp_ms;
+
+    -- Per-manifest metadata: data files, record counts, file formats
+    SELECT *
+    FROM iceberg_metadata('s3_tables_catalog.__NAMESPACE__.__TABLE__');
+
+    -- Time travel: read the table as it looked at the first snapshot.
+    -- iceberg_scan is a table function and does not accept a subquery
+    -- for snapshot_from_id, so capture the first snapshot_id into a
+    -- session variable and reference it via getvariable().
+    SET VARIABLE first_snap = (
+        SELECT snapshot_id
+        FROM iceberg_snapshots('s3_tables_catalog.__NAMESPACE__.__TABLE__')
+        ORDER BY timestamp_ms
+        LIMIT 1
+    );
+
+    SELECT COUNT(*) AS rows_at_first_snapshot
+    FROM iceberg_scan(
+        's3_tables_catalog.__NAMESPACE__.__TABLE__',
+        snapshot_from_id => getvariable('first_snap')
+    );
+  04_join_parquet.sql: |
+    -- =====================================================================
+    -- 04 — Federated join: Iceberg table ⟗ Parquet lookup on raw S3
+    -- =====================================================================
+    -- Joins the Iceberg employee table (S3 Tables REST catalog) with the
+    -- small level_ratings Parquet seeded by deploy-duckdb.sh into the
+    -- workshop bucket. Both reads go through the same `httpfs` + `aws`
+    -- extensions and the same credential_chain — a single query plan
+    -- spans two storage layers with no explicit mount or import step.
+    -- =====================================================================
+
+    SELECT
+        e.id,
+        e.name,
+        e.level,
+        r.tier_name,
+        e.salary,
+        r.min_expected_salary,
+        r.max_expected_salary,
+        CASE
+            WHEN e.salary < r.min_expected_salary THEN 'below_band'
+            WHEN e.salary > r.max_expected_salary THEN 'above_band'
+            ELSE 'in_band'
+        END AS band_fit
+    FROM s3_tables_catalog.__NAMESPACE__.__TABLE__ AS e
+    JOIN read_parquet('s3://__WORKSHOP_BUCKET__/duckdb-lab/level_ratings.parquet') AS r
+        ON e.level = r.level
+    ORDER BY e.level, e.salary DESC;
+  05_rollup.sql: |
+    -- =====================================================================
+    -- 05 — CTE + ROLLUP over the federated join
+    -- =====================================================================
+    -- Builds on query 04. The CTE normalises each employee into a
+    -- (level, band) pair, then GROUP BY ROLLUP returns both the per-band
+    -- counts within each level AND the per-level subtotals in a single
+    -- result set. This is the shape of a "pay-band audit" report — how
+    -- many people in each level are paid below, in, or above the expected
+    -- band — with totals you can scan down the page.
+    -- =====================================================================
+
+    WITH band_fit AS (
+        SELECT
+            e.level,
+            CASE
+                WHEN e.salary < r.min_expected_salary THEN 'below_band'
+                WHEN e.salary > r.max_expected_salary THEN 'above_band'
+                ELSE 'in_band'
+            END AS band
+        FROM s3_tables_catalog.__NAMESPACE__.__TABLE__ AS e
+        JOIN read_parquet('s3://__WORKSHOP_BUCKET__/duckdb-lab/level_ratings.parquet') AS r
+            ON e.level = r.level
+    )
+    SELECT
+        level,
+        band,
+        COUNT(*) AS employees
+    FROM band_fit
+    GROUP BY ROLLUP (level, band)
+    ORDER BY level NULLS LAST, band NULLS LAST;
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: duckdb
+  namespace: spark-team-a
+  labels:
+    app: duckdb
+    workload: analytics
+spec:
+  serviceAccountName: spark-team-a
+  restartPolicy: Never
+  containers:
+    - name: duckdb
+      image: duckdb/duckdb:1.4.3
+      imagePullPolicy: IfNotPresent
+      command: ["/duckdb"]
+      args:
+        - "-interactive"
+        - "-init"
+        - "/etc/duckdb/init.sql"
+      stdin: true
+      tty: true
+      env:
+        - name: HOME
+          value: /home/duckdb
+        - name: AWS_REGION
+          value: __AWS_REGION__
+        - name: AWS_DEFAULT_REGION
+          value: __AWS_REGION__
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+      volumeMounts:
+        - name: duckdb-init
+          mountPath: /etc/duckdb
+          readOnly: true
+        - name: home
+          mountPath: /home/duckdb
+        - name: work
+          mountPath: /data
+  volumes:
+    - name: duckdb-init
+      configMap:
+        name: duckdb-init
+        defaultMode: 0444
+        # Kubernetes rejects ConfigMap data keys containing '/' (the API
+        # server validates against `[-._a-zA-Z0-9]+`), so the five query
+        # files above are stored under flat keys and remapped to their
+        # queries/NN_*.sql subpath here. The init file stays at the root.
+        items:
+          - key: init.sql
+            path: init.sql
+          - key: 01_count.sql
+            path: queries/01_count.sql
+          - key: 02_aggregation.sql
+            path: queries/02_aggregation.sql
+          - key: 03_time_travel.sql
+            path: queries/03_time_travel.sql
+          - key: 04_join_parquet.sql
+            path: queries/04_join_parquet.sql
+          - key: 05_rollup.sql
+            path: queries/05_rollup.sql
+    - name: home
+      emptyDir: {}
+    - name: work
+      emptyDir: {}
