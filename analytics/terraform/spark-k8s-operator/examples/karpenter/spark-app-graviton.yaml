@@ -11,7 +11,7 @@ spec:
   sparkVersion: "4.0.1"
   pythonVersion: "3"
   mode: cluster
-  image: "public.ecr.aws/data-on-eks/spark:4.0.1-scala2.13-java21-python3-r-ubuntu"
+  image: "public.ecr.aws/x2d0q9s4/spark:4.0.1-scala2.13-java21-python3-r-ubuntu"
   imagePullPolicy: IfNotPresent
   mainApplicationFile: "s3a://<S3_BUCKET>/scripts/pyspark-order.py"
   arguments:
