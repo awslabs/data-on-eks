@@ -1,0 +1,135 @@
+# TPC-DS v4.0 data generation to Apache Iceberg tables in the AWS Glue Data Catalog.
+#
+# NOTE: This example requires the following prerequisites before executing the job
+# 1. Ensure spark-team-a name space exists
+# 2. Replace `<S3_BUCKET>` with your bucket name and `<AWS_REGION>` with your region
+# 3. Replace `<SPARK_BENCHMARK_IMAGE>` with an image built from data-stacks/spark-on-eks/docker/Dockerfile-benchmark
+# 4. The spark-team-a service account needs Glue database and table access, and S3 access to the warehouse path
+#
+# The job creates the Glue database if it does not exist. Each TPC-DS table becomes
+# glue_catalog.tpcds_sf1.<table>. To read the tables, run BenchmarkSQL with format "iceberg"
+# and icebergDatabase "glue_catalog.tpcds_sf1".
+
+apiVersion: "sparkoperator.k8s.io/v1beta2"
+kind: SparkApplication
+metadata:
+  name: tpcds-data-generation-iceberg-glue
+  namespace: spark-team-a
+spec:
+  type: Scala
+  mode: cluster
+  image: <SPARK_BENCHMARK_IMAGE>
+  imagePullPolicy: IfNotPresent
+  sparkVersion: 3.5.10
+  mainClass: com.k8s.spark.benchmark.DataGeneration
+  mainApplicationFile: local:///opt/spark/jars/spark-k8s-benchmarks-assembly-1.0.0.jar
+  arguments:
+    # Output location. Not used for iceberg; the catalog warehouse below sets the location.
+    - "unused"
+    # Path to kit in the docker image
+    - "/opt/tpcds-kit/tools"
+    # Scale factor (in GB)
+    - "1"
+    # Data format
+    - "iceberg"
+    # Overwrite: drop and purge existing tables. With "false", existing tables are skipped.
+    - "true"
+    # Create the partitioned fact tables
+    - "true"
+    # Number of partitions for parallel generation. Use 1 to 3 times the total executor cores.
+    - "24"
+    # Iceberg namespace as <catalog>.<namespace>. The namespace must be lowercase.
+    - "glue_catalog.tpcds_sf1"
+    # Compute Iceberg table and partition statistics. Spark uses them only when CBO is enabled.
+    - "false"
+  sparkConf:
+    "spark.eventLog.enabled": "false"
+    "spark.network.timeout": "2000s"
+    "spark.executor.heartbeatInterval": "300s"
+    "spark.sql.adaptive.enabled": "true"
+    "spark.sql.files.maxRecordsPerFile": "30000000"
+    "spark.serializer": "org.apache.spark.serializer.KryoSerializer"
+
+    # Iceberg with the AWS Glue catalog.
+    # S3FileIO and the Glue client use the AWS SDK v2 default credential chain (Pod Identity), not fs.s3a.*.
+    "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
+    "spark.sql.catalog.glue_catalog": "org.apache.iceberg.spark.SparkCatalog"
+    "spark.sql.catalog.glue_catalog.catalog-impl": "org.apache.iceberg.aws.glue.GlueCatalog"
+    "spark.sql.catalog.glue_catalog.io-impl": "org.apache.iceberg.aws.s3.S3FileIO"
+    "spark.sql.catalog.glue_catalog.warehouse": "s3://<S3_BUCKET>/iceberg-warehouse"
+    "spark.sql.catalog.glue_catalog.client.region": "<AWS_REGION>"
+
+    "spark.hadoop.fs.s3.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem"
+    "spark.hadoop.fs.s3a.aws.credentials.provider.mapping": "com.amazonaws.auth.WebIdentityTokenCredentialsProvider=software.amazon.awssdk.auth.credentials.ContainerCredentialsProvider"
+    "spark.hadoop.fs.s3a.aws.credentials.provider": "software.amazon.awssdk.auth.credentials.ContainerCredentialsProvider"
+    "spark.hadoop.fs.s3a.fast.upload": "true"
+    "spark.hadoop.fs.s3a.path.style.access": "true"
+    "spark.hadoop.fs.s3a.fast.upload.buffer": "disk"
+    "spark.hadoop.fs.s3a.buffer.dir": "/data1/s3a"
+    "spark.hadoop.fs.s3a.multipart.size": "128M"
+    "spark.hadoop.fs.s3a.multipart.threshold": "256M"
+    "spark.hadoop.fs.s3a.threads.max": "50"
+    "spark.hadoop.fs.s3a.connection.maximum": "200"
+    "spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version": "2"
+    "spark.kubernetes.executor.podNamePrefix": "tpcds-datagen-iceberg-glue"
+
+    "spark.executor.defaultJavaOptions": "-verbose:gc -XX:+UseG1GC"
+    "spark.driver.defaultJavaOptions": "-XX:+UseG1GC"
+    "spark.kubernetes.submission.connectionTimeout": "60000000"
+    "spark.kubernetes.submission.requestTimeout": "60000000"
+    "spark.kubernetes.driver.connectionTimeout": "60000000"
+    "spark.kubernetes.driver.requestTimeout": "60000000"
+  restartPolicy:
+    type: Never
+  driver:
+    cores: 2
+    memory: "4g"
+    memoryOverhead: "1g"
+    serviceAccount: spark-team-a
+    securityContext:
+      runAsUser: 185
+    volumeMounts:
+      - name: spark-local-dir-1
+        mountPath: /data1
+    initContainers:
+      - name: volume-permission
+        image: public.ecr.aws/docker/library/busybox
+        command: ['sh', '-c', 'mkdir -p /data1; chown -R 185:185 /data1']
+        volumeMounts:
+          - name: spark-local-dir-1
+            mountPath: /data1
+    nodeSelector:
+      NodeGroupType: SparkMemoryOptimized
+      kubernetes.io/arch: amd64
+      # The x86 node classes reserve 2 CPUs in user data, which Karpenter cannot see.
+      # On xlarge nodes the pod does not fit, and Karpenter adds nodes in a loop.
+      karpenter.k8s.aws/instance-size: 4xlarge
+  executor:
+    cores: 4
+    memory: "12g"
+    memoryOverhead: "2g"
+    instances: 6
+    serviceAccount: spark-team-a
+    securityContext:
+      runAsUser: 185
+    volumeMounts:
+      - name: spark-local-dir-1
+        mountPath: /data1
+    initContainers:
+      - name: volume-permission
+        image: public.ecr.aws/docker/library/busybox
+        command: ['sh', '-c', 'mkdir -p /data1; chown -R 185:185 /data1']
+        volumeMounts:
+          - name: spark-local-dir-1
+            mountPath: /data1
+    nodeSelector:
+      NodeGroupType: SparkMemoryOptimized
+      kubernetes.io/arch: amd64
+      # The x86 node classes reserve 2 CPUs in user data, which Karpenter cannot see.
+      # On xlarge nodes the pod does not fit, and Karpenter adds nodes in a loop.
+      karpenter.k8s.aws/instance-size: 4xlarge
+  volumes:
+    - name: spark-local-dir-1
+      hostPath:
+        path: "/mnt/k8s-disks/0"
+        type: DirectoryOrCreate
