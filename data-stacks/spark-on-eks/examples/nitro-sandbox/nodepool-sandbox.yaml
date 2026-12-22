@@ -1,0 +1,39 @@
+# NodePool for Spark executors that run in AWS Nitro Sandboxes on an EKS Auto Mode cluster.
+#
+# Auto Mode creates the isolated-sandbox and confidential-sandbox RuntimeClasses and launches
+# sandbox-capable nodes on its own when a pending pod uses one of them. This NodePool only
+# limits which nodes the executors land on, so that executors from several teams share the
+# same small set of nodes. The limit of 24 vCPUs allows at most three m7g.2xlarge nodes.
+#
+# Use single-NUMA instance sizes. Graviton (one thread per core) is a good fit: on instance
+# types with two threads per core, sandboxed pods get about half the advertised vCPUs.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: spark-sandbox
+spec:
+  template:
+    metadata:
+      labels:
+        NodeGroupType: spark-sandbox
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: default
+      taints:
+        - key: spark-sandbox
+          value: "true"
+          effect: NoSchedule
+      requirements:
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["m7g.2xlarge"]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+  limits:
+    cpu: "24"
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 2m
