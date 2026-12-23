@@ -1,0 +1,42 @@
+# EKS Auto Mode NodePool for Spark. Self-managed Karpenter ignores it, because the NodeClass
+# belongs to the eks.amazonaws.com group.
+#
+# Keep the taint. Auto Mode and Karpenter both react to pending pods, so without it both would
+# launch nodes for the same pod.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: spark-auto-mode
+spec:
+  template:
+    metadata:
+      labels:
+        NodeGroupType: spark-auto-mode
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: spark-auto-mode
+      taints:
+        - key: spark-auto-mode
+          value: "true"
+          effect: NoSchedule
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64", "arm64"]
+        - key: eks.amazonaws.com/instance-category
+          operator: In
+          values: ["c", "m", "r"]
+        - key: eks.amazonaws.com/instance-generation
+          operator: Gt
+          values: ["5"]
+  limits:
+    cpu: "1000"
+  disruption:
+    # Never move running executors. Remove nodes only once they are empty.
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 2m

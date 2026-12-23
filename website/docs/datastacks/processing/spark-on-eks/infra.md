@@ -108,10 +108,44 @@ enable_datahub       = false     # Metadata management
 enable_superset      = false     # Data visualization
 enable_raydata       = false     # Distributed ML/AI
 enable_amazon_prometheus = false # Managed Prometheus
+enable_eks_auto_mode     = false # EKS Auto Mode alongside Karpenter
 ```
 
 :::info Customization
 To see all available options, check [`infra/terraform/variables.tf`](https://github.com/awslabs/data-on-eks/blob/main/infra/terraform/variables.tf)
+:::
+
+### EKS Auto Mode (optional)
+
+[EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html) can run in the same cluster as the self-managed Karpenter that this stack installs. Set this in `terraform/data-stack.tfvars` and run `./deploy.sh`. On an existing cluster, this updates the cluster in place:
+
+```hcl title="terraform/data-stack.tfvars"
+enable_eks_auto_mode = true
+```
+
+The stack creates a `spark-auto-mode` NodeClass and NodePool. Existing workloads stay on Karpenter nodes. To run Spark executors on Auto Mode nodes, add this to the SparkApplication:
+
+```yaml
+  executor:
+    nodeSelector:
+      NodeGroupType: spark-auto-mode
+    tolerations:
+      - key: spark-auto-mode
+        operator: Exists
+        effect: NoSchedule
+```
+
+If you add your own Auto Mode NodePools:
+
+- Point `nodeClassRef` at the `spark-auto-mode` NodeClass (group `eks.amazonaws.com`). It uses the same node security group as the Karpenter nodes, so drivers and executors can run on different kinds of node.
+- Add a taint. Auto Mode and Karpenter both react to pending pods, so without a taint both can launch nodes for the same pod.
+
+The stack's `gp3` StorageClass uses the EBS CSI driver add-on, which does not run on Auto Mode nodes. For EBS volumes there, create a StorageClass with the `ebs.csi.eks.amazonaws.com` provisioner.
+
+To turn Auto Mode off, wait for jobs on its nodes to finish, set `enable_eks_auto_mode = false` and run `./deploy.sh` again. EKS terminates the Auto Mode nodes, so any pods still on them are stopped.
+
+:::note
+AWS documents running Karpenter and Auto Mode [side by side during a migration](https://docs.aws.amazon.com/eks/latest/userguide/auto-migrate-karpenter.html). The two share the `karpenter.sh` CRDs, so check that guide before you upgrade Karpenter with Auto Mode on.
 :::
 
 ## Step 3: Deploy Infrastructure
