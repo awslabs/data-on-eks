@@ -1,0 +1,65 @@
+# SparkPi for spark-team-a with every executor in its own AWS Nitro Sandbox (a lightweight VM).
+#
+# Only the executor pod template changes: runtimeClassName, ephemeral storage for the VM's
+# writable disk, and annotations that turn off the default per-sandbox network and disk limits.
+# The driver stays a plain pod. It needs the service account token to create executor pods;
+# the executors do not, so the token is turned off for them.
+#
+# Prerequisites: the Spark on EKS stack deployed with enable_eks_auto_mode = true (it creates
+# the spark-team-a namespace and service account, and the Kubeflow Spark Operator), and
+# nodepool-sandbox.yaml.
+---
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: pyspark-pi-sandbox
+  namespace: spark-team-a
+spec:
+  type: Python
+  pythonVersion: "3"
+  mode: cluster
+  image: "apache/spark:3.5.3-scala2.12-java17-python3-ubuntu"
+  imagePullPolicy: IfNotPresent
+  mainApplicationFile: local:///opt/spark/examples/src/main/python/pi.py
+  arguments: ["2000"]
+  sparkVersion: "3.5.3"
+  restartPolicy:
+    type: Never
+  driver:
+    cores: 1
+    memory: "1g"
+    serviceAccount: spark-team-a
+  executor:
+    cores: 1
+    instances: 2
+    memory: "2g"
+    serviceAccount: spark-team-a
+    template:
+      metadata:
+        annotations:
+          # Default limits are 100 Mbps and 1,500 packets/s of network each way, and 50 MB/s and
+          # 1,500 IOPS on the overlay disk. Spark shuffle needs more.
+          sandbox.amazonaws.com/ingress-bandwidth: "disabled"
+          sandbox.amazonaws.com/egress-bandwidth: "disabled"
+          sandbox.amazonaws.com/ingress-packets-per-second: "disabled"
+          sandbox.amazonaws.com/egress-packets-per-second: "disabled"
+          sandbox.amazonaws.com/overlay-disk-bandwidth: "disabled"
+          sandbox.amazonaws.com/overlay-disk-iops: "disabled"
+      spec:
+        automountServiceAccountToken: false
+        runtimeClassName: isolated-sandbox
+        nodeSelector:
+          NodeGroupType: spark-sandbox
+        tolerations:
+          - key: spark-sandbox
+            operator: Exists
+            effect: NoSchedule
+        containers:
+          - name: spark-kubernetes-executor
+            resources:
+              # Sizes the sandbox's writable disk, where shuffle and spill files live.
+              # Set it to what your shuffle and spill need instead of relying on the default.
+              requests:
+                ephemeral-storage: 10Gi
+              limits:
+                ephemeral-storage: 10Gi
