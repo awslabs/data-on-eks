@@ -1,0 +1,170 @@
+/* Cards on the AWS Nitro Sandboxes page. Uses the site's --doeks-* theme tokens. */
+
+.wrapper {
+  container-type: inline-size;
+  margin: 1.5rem 0 2.5rem;
+}
+
+.grid {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.violet { --tone: var(--doeks-violet); }
+.cyan { --tone: var(--doeks-cyan); }
+.coral { --tone: var(--doeks-coral); }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--doeks-line);
+  border-radius: 16px;
+  background: var(--doeks-surface);
+  box-shadow: var(--doeks-shadow);
+}
+
+/* Illustration: three sandboxed jobs on one node */
+.scene {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 1.25rem 1rem 1rem;
+  background: color-mix(in srgb, var(--tone) 12%, var(--doeks-surface));
+}
+
+.jobs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.job {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 1.1rem 0.15rem 0.6rem;
+  border: 2px dashed var(--tone);
+  border-radius: 10px;
+  background: var(--doeks-surface);
+  color: var(--tone);
+}
+
+.job span {
+  color: var(--doeks-ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.lock {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+}
+
+.node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+  padding: 0.35rem;
+  border-radius: 8px;
+  background: #232f3e;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.body {
+  padding: 1.1rem 1.1rem 1.25rem;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--doeks-ink);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--tone);
+  color: var(--doeks-surface);
+}
+
+.hook {
+  margin-top: 0.75rem;
+  color: var(--tone);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.text {
+  margin-top: 0.25rem;
+  color: var(--doeks-text);
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.skip {
+  margin-top: 1.25rem;
+  padding: 1rem 1.25rem 1.1rem;
+  border: 1px solid var(--doeks-line);
+  border-radius: 16px;
+  background: var(--doeks-surface-2);
+}
+
+.skipTitle {
+  margin-bottom: 0.75rem;
+  color: var(--doeks-ink);
+  font-weight: 700;
+}
+
+.skipItems {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.skipItem {
+  display: flex;
+  gap: 0.75rem;
+  color: var(--doeks-text);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.skipItem svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--doeks-muted);
+}
+
+/* Medium column: picture beside text. */
+@container (min-width: 480px) {
+  .card { flex-direction: row; }
+  .scene { flex: 0 0 47%; }
+  .body { align-self: center; }
+  .skipItems { grid-template-columns: 1fr 1fr; }
+}
+
+/* Wide column: three cards side by side. */
+@container (min-width: 760px) {
+  .grid { grid-template-columns: repeat(3, 1fr); }
+  .card { flex-direction: column; }
+  .scene { flex: none; }
+  .body { align-self: stretch; }
+}

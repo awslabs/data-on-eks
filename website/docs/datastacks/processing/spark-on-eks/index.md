@@ -117,6 +117,29 @@ Production-ready Apache Spark examples and configurations for Amazon EKS. Choose
 </div>
 </div>
 
+<div className="showcase-card featured">
+<span className="showcase-badge">New</span>
+<div className="showcase-header">
+<div className="showcase-icon">🔒</div>
+<div className="showcase-content">
+<h3>AWS Nitro Sandboxes</h3>
+<p className="showcase-description">Run Spark jobs from multiple teams on the same nodes without sharing a Linux kernel. Each executor gets its own lightweight virtual machine</p>
+</div>
+</div>
+<div className="showcase-tags">
+<span className="tag infrastructure">Security</span>
+<span className="tag guide">Guide</span>
+</div>
+<div className="showcase-footer">
+<a href="/data-on-eks/docs/datastacks/processing/spark-on-eks/nitro-sandboxes" className="showcase-link">
+<span>Learn More</span>
+<svg className="arrow-icon" width="16" height="16" viewBox="0 0 16 16" fill="none">
+<path d="M6 3l5 5-5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+</svg>
+</a>
+</div>
+</div>
+
 <div className="showcase-card">
 <div className="showcase-header">
 <div className="showcase-icon">💿</div>

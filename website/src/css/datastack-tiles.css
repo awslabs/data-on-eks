@@ -52,6 +52,23 @@
   box-shadow: 0 8px 25px rgba(0, 123, 255, 0.15);
 }
 
+/* Corner badge, for example "New" (matches the homepage badge) */
+.showcase-badge {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.75rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-family: var(--doeks-font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #12111a;
+  background: #c6f23e;
+}
+
 .datastack-card:hover,
 .showcase-card:hover {
   transform: translateY(-4px);
@@ -300,6 +317,11 @@
   .showcase-header {
     padding: 1.5rem;
     gap: 1rem;
+  }
+
+  .showcase-badge {
+    top: 0.25rem;
+    right: 0.5rem;
   }
 
   .datastack-icon,
