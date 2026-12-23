@@ -1,0 +1,17 @@
+# Used instead of the built-in "default" NodeClass so that Auto Mode nodes share the subnets and
+# node security group of the Karpenter nodes. Spark drivers and executors can then talk to each
+# other, and reach CoreDNS, across both kinds of node.
+apiVersion: eks.amazonaws.com/v1
+kind: NodeClass
+metadata:
+  name: spark-auto-mode
+spec:
+  role: "${AUTO_MODE_NODE_IAM_ROLE_NAME}"
+  subnetSelectorTerms:
+    - tags:
+        Name: "${CLUSTER_NAME}-private-secondary*"
+  securityGroupSelectorTerms:
+    - tags:
+        Name: "${CLUSTER_NAME}-node"
+  ephemeralStorage:
+    size: "200Gi"

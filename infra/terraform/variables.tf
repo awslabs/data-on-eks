@@ -90,6 +90,12 @@ variable "private_subnet_tags" {
 # EKS
 #---------------------------------------------------------------
 
+variable "enable_eks_auto_mode" {
+  description = "Enable EKS Auto Mode alongside self-managed Karpenter, with a tainted spark-auto-mode NodePool"
+  type        = bool
+  default     = false
+}
+
 variable "eks_cluster_version" {
   description = "Kubernetes `<major>.<minor>` version to use for the EKS cluster (i.e.: `1.31`)"
   type        = string
