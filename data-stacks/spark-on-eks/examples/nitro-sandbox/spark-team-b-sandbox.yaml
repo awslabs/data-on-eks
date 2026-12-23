@@ -2,11 +2,12 @@
 #
 # Only the executor pod template changes: runtimeClassName, ephemeral storage for the VM's
 # writable disk, and annotations that turn off the default per-sandbox network and disk limits.
-# The driver stays a plain pod: an isolated sandbox does not get the service account token,
-# so a sandboxed driver could not create executor pods.
+# The driver stays a plain pod. It needs the service account token to create executor pods;
+# the executors do not, so the token is turned off for them.
 #
-# Prerequisites: the spark-team-b namespace and service account (created by the Spark on EKS
-# stack), the Kubeflow Spark Operator, and nodepool-sandbox.yaml.
+# Prerequisites: the Spark on EKS stack deployed with enable_eks_auto_mode = true (it creates
+# the spark-team-b namespace and service account, and the Kubeflow Spark Operator), and
+# nodepool-sandbox.yaml.
 ---
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: SparkApplication
@@ -45,6 +46,7 @@ spec:
           sandbox.amazonaws.com/overlay-disk-bandwidth: "disabled"
           sandbox.amazonaws.com/overlay-disk-iops: "disabled"
       spec:
+        automountServiceAccountToken: false
         runtimeClassName: isolated-sandbox
         nodeSelector:
           NodeGroupType: spark-sandbox
@@ -56,7 +58,7 @@ spec:
           - name: spark-kubernetes-executor
             resources:
               # Sizes the sandbox's writable disk, where shuffle and spill files live.
-              # Without it the disk is small.
+              # Set it to what your shuffle and spill need instead of relying on the default.
               requests:
                 ephemeral-storage: 10Gi
               limits:

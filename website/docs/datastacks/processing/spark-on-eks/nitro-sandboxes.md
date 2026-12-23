@@ -23,19 +23,20 @@ Only the executor pod template changes:
 | Setting | Why |
 | --- | --- |
 | `runtimeClassName: isolated-sandbox` | Runs the executor in a sandbox. |
+| `automountServiceAccountToken: false` | Keeps the Kubernetes service account token out of the executor. Executors don't need it. |
 | `ephemeral-storage` requests and limits | Sizes the VM's writable disk, where shuffle and spill files live. |
 | `sandbox.amazonaws.com/*` annotations | Turn off the default per-sandbox network and disk limits, which are far too low for Spark. |
 
-The driver stays a plain pod. An isolated sandbox does not receive the service account token, so a sandboxed driver could not create executor pods. For AWS credentials in executors, use EKS Pod Identity, which works in a sandbox. IRSA does not, because it relies on the service account token. The Spark on EKS stack already uses Pod Identity for the team service accounts.
+The driver stays a plain pod. It needs the service account token to create executor pods; the executors do not, so the token is turned off for them. A sandbox does not hide the token from the code inside it: if it is mounted, code in the executor can use it against the Kubernetes API with the service account's permissions. For AWS credentials in executors, use EKS Pod Identity, which works in a sandbox and does not need the service account token. The Spark on EKS stack already uses Pod Identity for the team service accounts.
 
 ## Prerequisites
 
-- An EKS cluster on Kubernetes 1.36 or later with sandbox-capable nodes. This example was tested on an [EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html) cluster on Kubernetes 1.37. Auto Mode creates the RuntimeClasses and launches sandbox-capable nodes when a pod asks for one.
-- The [Kubeflow Spark Operator](https://github.com/kubeflow/spark-operator) (tested with chart 2.4.0), watching the `spark-team-a` and `spark-team-b` namespaces.
-- The `spark-team-a` and `spark-team-b` namespaces and service accounts, with permission for the driver to create pods, services and config maps. The [Spark on EKS stack](./infra.md) creates these.
+- The [Spark on EKS stack](./infra.md) on Kubernetes 1.36 or later, deployed with `enable_eks_auto_mode = true`. Check that `kubectl get runtimeclass isolated-sandbox` finds the RuntimeClass before you submit the jobs.
+- The [Kubeflow Spark Operator](https://github.com/kubeflow/spark-operator) (tested with chart 2.4.0), watching the `spark-team-a` and `spark-team-b` namespaces. The stack installs it.
+- The `spark-team-a` and `spark-team-b` namespaces and service accounts. The stack creates these.
 
-:::caution Self-managed Karpenter
-The Spark on EKS stack provisions nodes with self-managed Karpenter and the standard EKS AMI. Sandbox nodes need a custom AMI built with `enable_pod_isolation=true` and Nitro Enclaves turned on at launch. Karpenter also needs extra configuration to schedule sandbox pods. For a standard cluster, follow the AL2023 AMI setup in [sample-eks-nitro-sandbox](https://github.com/aws-samples/sample-eks-nitro-sandbox), then point `nodepool-sandbox.yaml` at that node class. This example has only been tested on EKS Auto Mode.
+:::note EKS Auto Mode and Karpenter
+With `enable_eks_auto_mode = true`, the sandbox NodePool in this example runs on EKS Auto Mode, which provides the sandbox-capable nodes and the RuntimeClasses. The rest of the stack stays on self-managed Karpenter, and drivers can run on Karpenter nodes. You don't need a custom AMI.
 :::
 
 ## Deploy
@@ -49,7 +50,7 @@ cd data-stacks/spark-on-eks/examples/nitro-sandbox
 kubectl apply -f nodepool-sandbox.yaml
 ```
 
-The NodePool is tainted, so only executors that tolerate it land there. Its CPU limit caps it at three `m7g.2xlarge` nodes, so executors from both teams share the same few nodes. Pick single-NUMA instance sizes. Graviton has one thread per core, which suits sandboxes: on instance types with two threads per core, a sandboxed pod gets about half the advertised vCPUs.
+The NodePool uses the `spark-auto-mode` NodeClass that the stack creates, which shares the node security group with the Karpenter nodes, so executors can reach a driver on either kind of node. The NodePool is tainted, so only executors that tolerate it land there. Its CPU limit caps it at three `m7g.2xlarge` nodes, so executors from both teams share the same few nodes. Pick single-NUMA instance sizes. Graviton has one thread per core, which suits sandboxes: on instance types with two threads per core, a sandboxed pod gets about half the advertised vCPUs.
 
 ### 2. Submit a job for each team
 
@@ -76,6 +77,7 @@ Each file is a SparkPi `SparkApplication` that uses the public `apache/spark:3.5
           sandbox.amazonaws.com/overlay-disk-bandwidth: "disabled"
           sandbox.amazonaws.com/overlay-disk-iops: "disabled"
       spec:
+        automountServiceAccountToken: false
         runtimeClassName: isolated-sandbox
         nodeSelector:
           NodeGroupType: spark-sandbox
@@ -138,8 +140,8 @@ kubectl -n spark-team-a logs pyspark-pi-sandbox-driver | grep "Pi is roughly"
 ## Settings that matter
 
 - **Turn off the default sandbox limits.** Each sandbox defaults to 100 Mbps and 1,500 packets per second of network in each direction, and 50 MB/s and 1,500 IOPS on its writable disk. Shuffle-heavy jobs run many times slower with those defaults. The annotations above turn them off.
-- **Set `ephemeral-storage`.** It sizes the sandbox's writable disk. Without it, shuffle and spill files fill a small default disk. Sandbox pods also report zero ephemeral storage use to the kubelet, so set limits rather than relying on eviction.
-- **Keep the driver plain.** Run the driver on ordinary nodes and sandbox only the executors.
+- **Set `ephemeral-storage`.** It sizes the sandbox's writable disk, where shuffle and spill files live. Without it, the disk has a fixed default size (9.9 GB in our tests), however much the job writes. Sandbox pods also report zero ephemeral storage use to the kubelet, so the kubelet can't evict a pod that fills its disk. Size the limit to your shuffle and spill.
+- **Keep the driver plain, and turn off the token for executors.** The driver needs the service account token to create executors. Set `automountServiceAccountToken: false` in the executor template.
 - **Use Pod Identity, not IRSA**, for executors that read from Amazon S3.
 - **Use single-NUMA instance sizes.** See the [Amazon EKS considerations for Nitro Sandboxes](https://docs.aws.amazon.com/eks/latest/userguide/sandboxing.html).
 - **Leave room for sandbox overhead.** Each sandbox pod uses its memory request plus a fixed overhead from the RuntimeClass, so fewer executors fit on a node than with plain pods.
