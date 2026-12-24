@@ -90,10 +90,16 @@ variable "private_subnet_tags" {
 # EKS
 #---------------------------------------------------------------
 
+variable "enable_eks_auto_mode" {
+  description = "Enable EKS Auto Mode alongside self-managed Karpenter, with a tainted spark-auto-mode NodePool"
+  type        = bool
+  default     = false
+}
+
 variable "eks_cluster_version" {
   description = "Kubernetes `<major>.<minor>` version to use for the EKS cluster (i.e.: `1.31`)"
   type        = string
-  default     = "1.34"
+  default     = "1.37"
 
   validation {
     condition     = can(regex("^[0-9]+\\.[0-9]+$", var.eks_cluster_version))
@@ -189,6 +195,12 @@ variable "enable_celeborn" {
 
 variable "enable_airflow" {
   description = "Enable Apache Airflow for workflow orchestration"
+  type        = bool
+  default     = false
+}
+
+variable "enable_karpenter_static_capacity" {
+  description = "Enable the Karpenter StaticCapacity feature gate (ALPHA) so NodePools can set spec.replicas for a fixed node count"
   type        = bool
   default     = false
 }

@@ -30,6 +30,12 @@ module "eks" {
     tier = local.pcp_tier_map[var.eks_pcp_tier]
   }
 
+  # EKS Auto Mode, alongside self-managed Karpenter. Always set, because removing this block does
+  # not turn Auto Mode off. See eks-auto-mode.tf for the NodeClass and NodePool.
+  compute_config = {
+    enabled = var.enable_eks_auto_mode
+  }
+
   addons = local.eks_core_addons
 
   ip_family = var.enable_ipv6 ? "ipv6" : "ipv4"

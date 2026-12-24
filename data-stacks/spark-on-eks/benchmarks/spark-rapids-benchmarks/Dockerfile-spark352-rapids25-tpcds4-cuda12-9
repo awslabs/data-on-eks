@@ -18,6 +18,9 @@
 # ============================================================
 ### Stage 1 – build spark-sql-perf
 # ============================================================
+# Replace the base JDK because Spark images can lag Temurin security releases.
+FROM eclipse-temurin:17.0.21.1_2-jdk-jammy@sha256:8fa8154a51eb54bcc7d2579576ed1003beeb81e1efd6b9b2e2bee92d3e42ece3 AS temurin_jdk
+
 FROM hseeberger/scala-sbt:11.0.13_1.5.5_2.12.15 AS spark_sql_perf_builder
 ARG SCALA_VERSION=2.12.15
 ARG SPARK_VERSION=3.5.2
@@ -113,12 +116,16 @@ ARG SPARK_GID=185
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV SPARK_HOME=/opt/spark
-ENV PATH=$SPARK_HOME/bin:$SPARK_HOME/sbin:$PATH
-ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+ENV JAVA_HOME=/opt/java/openjdk
+ENV PATH=$JAVA_HOME/bin:$SPARK_HOME/bin:$SPARK_HOME/sbin:$PATH
+
+COPY --from=temurin_jdk /opt/java/openjdk/ "${JAVA_HOME}/"
+RUN grep -Fq 'JAVA_RUNTIME_VERSION="17.0.21.1+2"' "${JAVA_HOME}/release" && \
+    "${JAVA_HOME}/bin/java" -version
 
 # Install minimal runtime dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    openjdk-17-jdk-headless python3 python3-pip curl wget \
+    python3 python3-pip curl wget \
     ca-certificates tzdata libgomp1 numactl tini gcc make flex bison git && \
     rm -rf /var/lib/apt/lists/*
 

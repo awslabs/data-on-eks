@@ -86,6 +86,16 @@ Add `featured` class for special emphasis:
 </div>
 ```
 
+### "New" Badge
+Add a badge as the first element inside the card:
+
+```html
+<div className="showcase-card featured">
+<span className="showcase-badge">New</span>
+<!-- Same content as above -->
+</div>
+```
+
 ## 🎨 Tag Color System
 
 Tags automatically get colors based on their position or class name:
